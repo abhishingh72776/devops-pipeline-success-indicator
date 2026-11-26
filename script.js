@@ -15,6 +15,37 @@ const successRate = document.getElementById("successRate");
 const historyTable = document.getElementById("historyTable");
 const logContainer = document.getElementById("logContainer");
 
+// Pipeline stage names
+const stageNames = ["source", "build", "test", "deploy"];
+
+// Stage display configuration
+const stageDisplay = {
+    queued: {
+        label: "Waiting",
+        className: "queued"
+    },
+    in_progress: {
+        label: "Running",
+        className: "running"
+    },
+    success: {
+        label: "Completed",
+        className: "success"
+    },
+    failure: {
+        label: "Failed",
+        className: "failed"
+    },
+    skipped: {
+        label: "Skipped",
+        className: "skipped"
+    },
+    cancelled: {
+        label: "Cancelled",
+        className: "failed"
+    }
+};
+
 // Add activity log
 function addLog(message, type = "") {
     const entry = document.createElement("div");
@@ -29,6 +60,11 @@ function addLog(message, type = "") {
 
     entry.append(time, text);
     logContainer.prepend(entry);
+
+    // Keep the latest 50 log entries
+    while (logContainer.children.length > 50) {
+        logContainer.lastElementChild.remove();
+    }
 }
 
 // Convert backend status into dashboard status
@@ -74,7 +110,7 @@ function getRunStatus(run) {
     };
 }
 
-// Update statistics using real records
+// Update dashboard statistics
 function updateStats(runs) {
     const total = runs.length;
 
@@ -86,11 +122,11 @@ function updateStats(runs) {
         run => run.conclusion === "failure"
     ).length;
 
-    // Running executions are excluded from the success-rate calculation
     const completed = runs.filter(
-        run => run.conclusion === "success" ||
-               run.conclusion === "failure" ||
-               run.conclusion === "cancelled"
+        run =>
+            run.conclusion === "success" ||
+            run.conclusion === "failure" ||
+            run.conclusion === "cancelled"
     ).length;
 
     const rate = completed === 0
@@ -103,12 +139,92 @@ function updateStats(runs) {
     successRate.textContent = `${rate}%`;
 }
 
-// Display latest execution status
+// Update stage cards and pipeline progress
+function updateStageProgress(run) {
+    const stages = run?.stages || {};
+
+    let progress = 0;
+
+    stageNames.forEach(stageName => {
+        const stageElement = document.getElementById(
+            `stage-${stageName}`
+        );
+
+        if (!stageElement) return;
+
+        const statusElement = stageElement.querySelector(
+            ".stage-status"
+        );
+
+        const status = stages[stageName] || "queued";
+
+        // Remove previous stage status classes
+        stageElement.classList.remove(
+            "running",
+            "success",
+            "failed",
+            "queued",
+            "skipped"
+        );
+
+        // Get the correct display information
+        const display = stageDisplay[status] || stageDisplay.queued;
+
+        // Apply the new status class
+        stageElement.classList.add(display.className);
+
+        // Update visible status text
+        if (statusElement) {
+            statusElement.textContent = display.label;
+        }
+
+        // Calculate progress
+        if (
+            status === "success" ||
+            status === "failure" ||
+            status === "skipped" ||
+            status === "cancelled"
+        ) {
+            progress += 25;
+        } else if (status === "in_progress") {
+            progress += 12.5;
+        }
+    });
+
+    // Update progress bar
+    const progressFill = document.getElementById("progressFill");
+    const progressText = document.getElementById("progressText");
+
+    if (progressFill) {
+        progressFill.style.width = `${progress}%`;
+    }
+
+    if (progressText) {
+        progressText.textContent = `${Math.round(progress)}%`;
+    }
+
+    // Update connecting lines
+    const stageLines = document.querySelectorAll(".stage-line");
+
+    stageLines.forEach((line, index) => {
+        const previousStage = stages[stageNames[index]] || "queued";
+
+        line.classList.toggle(
+            "success",
+            previousStage === "success"
+        );
+    });
+}
+
+// Display latest pipeline execution
 function updateLatestStatus(runs) {
     if (runs.length === 0) {
         mainStatus.textContent = "No executions found";
+
         statusDescription.textContent =
             "Waiting for a GitHub Actions execution.";
+
+        updateStageProgress(null);
         return;
     }
 
@@ -131,15 +247,19 @@ function updateLatestStatus(runs) {
 
     statusDescription.textContent =
         `Latest run: ${latest.run_id} | Branch: ${latest.branch}`;
+
+    // Update actual stage information from AWS
+    updateStageProgress(latest);
 }
 
-// Display actual execution history
+// Display execution history
 function updateHistory(runs) {
     historyTable.innerHTML = "";
 
     if (runs.length === 0) {
         historyTable.innerHTML =
             '<tr><td colspan="3" class="empty-state">No executions found.</td></tr>';
+
         return;
     }
 
@@ -167,11 +287,12 @@ function updateHistory(runs) {
             : date.toLocaleString();
 
         row.append(idCell, statusCell, timeCell);
+
         historyTable.appendChild(row);
     });
 }
 
-// Fetch real records from AWS
+// Fetch pipeline records from AWS
 async function loadPipelineData() {
     try {
         runButton.disabled = true;
@@ -184,7 +305,7 @@ async function loadPipelineData() {
         }
 
         const data = await response.json();
-        const runs = data.runs || [];
+        const runs = Array.isArray(data.runs) ? data.runs : [];
 
         updateStats(runs);
         updateLatestStatus(runs);
@@ -199,6 +320,7 @@ async function loadPipelineData() {
         console.error("Dashboard error:", error);
 
         mainStatus.textContent = "Connection Error";
+
         statusDescription.textContent =
             "Unable to retrieve pipeline records from AWS.";
 
@@ -210,11 +332,11 @@ async function loadPipelineData() {
     }
 }
 
-// Refresh button
+// Manual refresh
 runButton.addEventListener("click", loadPipelineData);
 
-// Load data when dashboard opens
+// Initial dashboard load
 loadPipelineData();
 
-// Check AWS every 5 seconds for live status updates
-setInterval(loadPipelineData, 5000);
+// Automatic refresh every five seconds
+setInterval(loadPipelineData, 500000);
