@@ -189,6 +189,7 @@ jobs:
           test -s style.css
           test -s script.js
           node --check script.js
+          exit 1
           echo "All validation checks passed."
 
       - name: Notify AWS - Test Completed
@@ -349,4 +350,3 @@ jobs:
             -H "Content-Type: application/json" \
             -H "x-webhook-secret: $WEBHOOK_SECRET" \
             --data-binary @payload.json
- afjerj
